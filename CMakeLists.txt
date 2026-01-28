@@ -45,6 +45,42 @@ target_include_directories(LLVMObfuscator PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 #Add if needed
 #target_link_libraries(LLVMObfuscator LLVMCore LLVMSupport)
 
+# PATH
+# Link against LLVM libraries
+# Platform-specific linking:
+# - macOS: Requires explicit linking to resolve symbols at link time
+# - Linux: Avoid explicit linking to prevent duplicate CommandLine option registration
+#   (LLVM symbols are resolved at runtime from the host LLVM installation)
+llvm_map_components_to_libnames(LLVM_LIBS
+  Core
+  Support
+  TransformUtils
+  Analysis
+  Passes
+)
+
+if(APPLE)
+  # macOS: Explicit linking required for symbol resolution
+  target_link_libraries(LLVMObfuscator PRIVATE ${LLVM_LIBS})
+elseif(UNIX AND NOT APPLE)
+  # Linux: Don't link explicitly to avoid duplicate CommandLine registration
+  # Symbols will be resolved at runtime from the host LLVM installation
+  # This prevents: "CommandLine Error: Option 'non-global-value-max-name-size' registered more than once!"
+  message(STATUS "Linux detected: Skipping explicit LLVM library linking to avoid duplicate symbol registration")
+else()
+  # Other platforms: Use explicit linking
+  target_link_libraries(LLVMObfuscator PRIVATE ${LLVM_LIBS})
+endif()
+# PATCH END
+
+# PATCH
+# Install target
+install(TARGETS LLVMObfuscator
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
+)
+# PATCH END
+
 option(BUILD_DUMMY "Build dummy plugin" OFF)
 if(BUILD_DUMMY)
   add_library(LLVMDummy SHARED Dummy.cpp)
