@@ -299,16 +299,20 @@ void BogusControlFlow::addBogusFlow(BasicBlock *basicBlock, Function &F) {
                                 << " and first basic blocks\n");
 
   // Preparing a condition..
-  // For now, the condition is an always true comparaison between 2 float
+  // FIX: Use integer constants instead of float constants to avoid
+  // ConstantFP cleanup issues on macOS LLVM 14 (causes segfault during
+  // LLVMContextImpl destruction). Integer comparisons work the same way
+  // for always-true predicates.
   // This will be complicated after the pass (in doFinalization())
-  Value *LHS = ConstantFP::get(Type::getFloatTy(F.getContext()), 1.0);
-  Value *RHS = ConstantFP::get(Type::getFloatTy(F.getContext()), 1.0);
+  Value *LHS = ConstantInt::get(Type::getInt32Ty(F.getContext()), 1);
+  Value *RHS = ConstantInt::get(Type::getInt32Ty(F.getContext()), 1);
   DEBUG_WITH_TYPE("gen", errs() << "bcf: Value LHS and RHS created\n");
 
   // The always true condition. End of the first block
+  // Use ICMP_EQ instead of FCMP_TRUE to avoid ConstantFP issues
   Twine *var4 = new Twine("condition");
-  FCmpInst *condition =
-      new FCmpInst(*basicBlock, FCmpInst::FCMP_TRUE, LHS, RHS, *var4);
+  ICmpInst *condition =
+      new ICmpInst(*basicBlock, ICmpInst::ICMP_EQ, LHS, RHS, *var4);
   DEBUG_WITH_TYPE("gen", errs() << "bcf: Always true condition created\n");
 
   // Jump to the original basic block if the condition is true or
@@ -342,9 +346,10 @@ void BogusControlFlow::addBogusFlow(BasicBlock *basicBlock, Function &F) {
   // of the altered block.. So we erase the terminator created when splitting.
   originalBB->getTerminator()->eraseFromParent();
   // We add at the end a new always true condition
+  // Use ICMP_EQ instead of FCMP_TRUE to avoid ConstantFP issues
   Twine *var6 = new Twine("condition2");
-  FCmpInst *condition2 =
-      new FCmpInst(*originalBB, CmpInst::FCMP_TRUE, LHS, RHS, *var6);
+  ICmpInst *condition2 =
+      new ICmpInst(*originalBB, ICmpInst::ICMP_EQ, LHS, RHS, *var6);
   BranchInst::Create(originalBBpart2, alteredBB, (Value *)condition2,
                      originalBB);
   DEBUG_WITH_TYPE("gen", errs()
@@ -604,14 +609,24 @@ bool BogusControlFlow::doF(Module &M) {
       if (tbb->getOpcode() == Instruction::Br) {
         BranchInst *br = (BranchInst *)(tbb);
         if (br->isConditional()) {
-          FCmpInst *cond = (FCmpInst *)br->getCondition();
-          unsigned opcode = cond->getOpcode();
-          if (opcode == Instruction::FCmp) {
-            if (cond->getPredicate() == FCmpInst::FCMP_TRUE) {
-              DEBUG_WITH_TYPE("gen",
-                              errs() << "bcf: an always true predicate !\n");
-              toDelete.push_back(cond); // The condition
-              toEdit.push_back(tbb);    // The branch using the condition
+          Value *condValue = br->getCondition();
+          // FIX: Check for ICmpInst instead of FCmpInst since we now use
+          // integer comparisons (ICMP_EQ) instead of float comparisons (FCMP_TRUE)
+          // to avoid ConstantFP cleanup issues on macOS LLVM 14
+          if (ICmpInst *cond = dyn_cast<ICmpInst>(condValue)) {
+            // Check if it's an always-true integer comparison (1 == 1)
+            if (cond->getPredicate() == ICmpInst::ICMP_EQ) {
+              if (ConstantInt *LHS = dyn_cast<ConstantInt>(cond->getOperand(0))) {
+                if (ConstantInt *RHS = dyn_cast<ConstantInt>(cond->getOperand(1))) {
+                  if (LHS->getZExtValue() == RHS->getZExtValue() && 
+                      LHS->getZExtValue() == 1) {
+                    DEBUG_WITH_TYPE("gen",
+                                    errs() << "bcf: an always true predicate !\n");
+                    toDelete.push_back(cond); // The condition
+                    toEdit.push_back(tbb);    // The branch using the condition
+                  }
+                }
+              }
             }
           }
         }

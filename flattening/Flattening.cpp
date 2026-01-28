@@ -251,15 +251,13 @@ FlatteningObfuscatorPass::FlatteningObfuscatorPass() {}
 
 PreservedAnalyses FlatteningObfuscatorPass::run(Function &F,
                                                 FunctionAnalysisManager &AM) {
-
-  PreservedAnalyses analysis = PreservedAnalyses::all();
-
-  analysis.intersect(LowerSwitchPass().run(F, AM));
-
-  analysis.intersect(runFlattening(F) ? PreservedAnalyses::none()
-                                      : PreservedAnalyses::all());
-
-  return analysis;
+  // FIX: Remove LowerSwitchPass() call - it causes crashes on macOS LLVM 14
+  // LowerSwitchPass is not needed for LLVM >= 9 (see line 48-51)
+  // Running it as a temporary object causes analysis management issues
+  // that lead to segmentation faults on macOS
+  
+  bool modified = runFlattening(F);
+  return modified ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
 
 char LegacyFlattening::ID = 0;
